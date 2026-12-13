@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""DeepSeek 将军棋参赛脚本。"""
+"""DeepSeek tournament bot for generals.io."""
 from collections import deque
 import random
 

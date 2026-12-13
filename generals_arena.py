@@ -1,40 +1,40 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-generals_arena.py  ——  将军棋 AI 竞技场（按 generals.io 规则自制的本地模拟器）
+generals_arena.py - A local two-player simulator based on generals.io
 
-只依赖 Python 3.8+ 标准库，单文件即可运行。完整说明见 README.md。
+Requires Python 3.8 or later and uses only the standard library. See README.md.
 
-常用命令：
-  python generals_arena.py selftest 你的口令          # 自检，输出校验码
-  python generals_arena.py match my_bot.py mid        # 我的脚本对中档陪练，默认 40 局
-  python generals_arena.py match my_bot.py hard --games 100 --seed 7
-  python generals_arena.py play  my_bot.py hard --seed 3 --ascii 25   # 看一局的文字回放
-  python generals_arena.py rules                      # 打印规则摘要
+Examples
+  python generals_arena.py selftest demo                             # Run four test games
+  python generals_arena.py match bots/GPT.py mid                     # Play 40 games by default
+  python generals_arena.py match bots/GPT.py hard --games 100 --seed 7
+  python generals_arena.py play bots/Doubao.py hard --seed 3 --ascii 25
+  python generals_arena.py rules                                     # Show the game rules
 
-脚本接口（详见 README.md 与 my_bot.py）：
+Bot interface (see README.md for the move format)
   class Bot:
       def __init__(self, player_id, seed): ...
-      def move(self, obs): return None 或 (r, c, 方向) 或 (r, c, 方向, True)   # True = 只走一半兵力
+      def move(self, obs): return None  # Or (row, col, direction). Append True to move half the troops.
 """
 import sys, os, time, json, hashlib, importlib.util, traceback
 
 VERSION = "1.1"
 
-# ───────────────────────────── 常量 ─────────────────────────────
-EMPTY, MOUNTAIN, CITY, GENERAL = 0, 1, 2, 3      # 看得见的地形
-FOG, FOG_OBSTACLE = -1, -2                       # 看不见：普通迷雾 / 迷雾里的障碍（山或城，无法区分）
-NEUTRAL = -1                                     # owner：中立或看不见
+# ----------------------------- Constants -----------------------------
+EMPTY, MOUNTAIN, CITY, GENERAL = 0, 1, 2, 3      # Visible terrain types
+FOG, FOG_OBSTACLE = -1, -2                       # Hidden tiles. An obstacle can be a mountain or a city.
+NEUTRAL = -1                                     # A neutral tile or one outside the field of view
 DIRS = {'U': (-1, 0), 'D': (1, 0), 'L': (0, -1), 'R': (0, 1)}
 
-MAX_STEPS = 1600          # 每回合 2 步，一局最多 800 回合
-MOVE_TIME_LIMIT = 0.05    # 每步思考上限 50 毫秒，超时这一步作废
-INIT_TIME_LIMIT = 1.0     # Bot.__init__ 上限 1 秒
+MAX_STEPS = 1600          # Two steps per turn, up to 800 turns
+MOVE_TIME_LIMIT = 0.05    # A move that takes more than 50 ms is skipped
+INIT_TIME_LIMIT = 1.0     # Record a timeout if Bot.__init__ takes more than a second
 
 
-# ───────────────────────────── 可复现随机数 ─────────────────────────────
+# ----------------------------- Reproducible random numbers -----------------------------
 class Rng:
-    """xorshift64*：不依赖 random 模块，任何 Python 版本结果一致。"""
+    """Use xorshift64* for consistent results across Python versions."""
     def __init__(self, seed):
         s = (int(seed) * 0x9E3779B97F4A7C15 + 0x1234567) & 0xFFFFFFFFFFFFFFFF
         self.s = s or 0x2545F4914F6CDD1D
@@ -55,9 +55,9 @@ class Rng:
             seq[i], seq[j] = seq[j], seq[i]
 
 
-# ───────────────────────────── 地图生成 ─────────────────────────────
+# ----------------------------- Map generation -----------------------------
 def generate_map(seed):
-    """返回 (W, H, terrain, army, generals)。两座王城之间保证有不经过山和城的通路。"""
+    """Return (W, H, terrain, army, generals) with an open path between the generals."""
     rng = Rng(seed * 7919 + 13)
     for _ in range(200):
         W, H = 16 + rng.randrange(7), 16 + rng.randrange(7)
@@ -90,7 +90,7 @@ def generate_map(seed):
                 terrain[g0[0]][g0[1]] = GENERAL; terrain[g1[0]][g1[1]] = GENERAL
                 army[g0[0]][g0[1]] = 1; army[g1[0]][g1[1]] = 1
                 return W, H, terrain, army, [g0, g1]
-    raise RuntimeError("地图生成失败，请换一个种子")
+    raise RuntimeError("Map generation failed. Try a different seed.")
 
 
 def load_official_map(path):
@@ -99,26 +99,26 @@ def load_official_map(path):
         with open(path, encoding="utf-8-sig") as file:
             replay = json.load(file)
         if not isinstance(replay, dict) or replay.get("version") not in (5, 6, 7, 13):
-            raise ValueError("需要 Replay Utils v5–v7 或公开 1v1 数据集 v13 格式的 .gioreplay JSON")
+            raise ValueError("Expected a .gioreplay JSON file from Replay Utils v5-v7 or the public v13 1v1 dataset.")
         width, height = replay["mapWidth"], replay["mapHeight"]
         if not all(type(size) is int and size > 0 for size in (width, height)):
-            raise ValueError("地图尺寸无效")
+            raise ValueError("Invalid map dimensions.")
         generals, cities, mountains = (replay[name] for name in ("generals", "cities", "mountains"))
         garrisons = replay["cityArmies"]
         if len(generals) != 2 or len(replay["usernames"]) != 2:
-            raise ValueError("需要两名玩家、两座王城的 1v1 回放")
+            raise ValueError("A 1v1 replay must have two players and two generals.")
         teams = replay.get("teams")
         if teams and (len(teams) != 2 or teams[0] == teams[1]):
-            raise ValueError("两名玩家必须属于不同阵营")
+            raise ValueError("The two players must be on different teams.")
         if len(cities) != len(garrisons) or any(type(n) is not int or n < 0 for n in garrisons):
-            raise ValueError("城市与守军数量不匹配或守军无效")
+            raise ValueError("Each city must have one nonnegative integer garrison size.")
         occupied = generals + cities + mountains
         if any(type(pos) is not int or not 0 <= pos < width * height for pos in occupied):
-            raise ValueError("地图格位越界")
+            raise ValueError("A tile index is outside the map.")
         if len(set(occupied)) != len(occupied):
-            raise ValueError("地图地形格位重叠")
+            raise ValueError("Generals, cities and mountains must occupy distinct tiles.")
     except (OSError, ValueError, KeyError, TypeError) as error:
-        raise SystemExit("无法导入官方地图 %s：%s" % (path, error))
+        raise SystemExit("Could not import map %s (%s)" % (path, error))
 
     terrain = [[EMPTY] * width for _ in range(height)]
     army = [[0] * width for _ in range(height)]
@@ -136,9 +136,9 @@ def load_official_map(path):
     return width, height, terrain, army, starts
 
 
-# ───────────────────────────── 对局引擎 ─────────────────────────────
+# ----------------------------- Game engine -----------------------------
 class Game:
-    """两人对局。玩家编号 0 和 1。"""
+    """Run a two-player game with player IDs 0 and 1."""
     def __init__(self, seed, swap=False, board=None):
         self.seed = seed
         if board is None:
@@ -155,14 +155,14 @@ class Game:
         for p, (r, c) in enumerate(gens):
             self.owner[r][c] = p
         self.step = 0
-        self.winner = None          # 0 / 1 / -1(平局)
+        self.winner = None          # 0 or 1 for a win, -1 for a draw
         self.reason = ""
-        self.seen_general = [False, False]     # seen_general[p]：玩家 p 是否已发现对方王城
+        self.seen_general = [False, False]     # Whether player p has located the enemy general
         self.events = []
-        self.moves = []             # 每步两个玩家的原始走法，用于回放
+        self.moves = []             # Record both moves at every step for the replay
         self.last_ok = [True, True]
 
-    # —— 视野与观测 ——
+    # Visibility and observations
     def _visible(self, p):
         W, H, owner = self.W, self.H, self.owner
         vis = [[False] * W for _ in range(H)]
@@ -193,7 +193,7 @@ class Game:
         er, ec = self.generals[e]
         if vis[er][ec] and not self.seen_general[p] and self.terrain[er][ec] == GENERAL:
             self.seen_general[p] = True
-            self.events.append((self.step, "P%d 发现了对方王城 (%d,%d)" % (p, er, ec)))
+            self.events.append((self.step, "P%d spotted the enemy general at (%d,%d)" % (p, er, ec)))
         return {
             "step": self.step, "turn": self.step // 2, "max_steps": MAX_STEPS,
             "width": W, "height": H, "me": p,
@@ -212,9 +212,9 @@ class Game:
                     s[o]["land"] += 1; s[o]["army"] += self.army[r][c]
         return s
 
-    # —— 走子 ——
+    # Move resolution
     def _apply(self, p, mv):
-        """执行一步；返回是否合法。不合法的走法等于原地不动。"""
+        """Apply a move and report whether it was legal. An illegal move leaves the board unchanged."""
         try:
             if mv is None:
                 return True
@@ -241,16 +241,16 @@ class Game:
             self.owner[nr][nc] = p
             t = self.terrain[nr][nc]
             if t == CITY:
-                self.events.append((self.step, "P%d 占领城市 (%d,%d)" % (p, nr, nc)))
+                self.events.append((self.step, "P%d captured the city at (%d,%d)" % (p, nr, nc)))
             if t == GENERAL and to >= 0:
-                self.events.append((self.step, "P%d 攻陷对方王城 (%d,%d)" % (p, nr, nc)))
-                self.winner = p; self.reason = "攻陷王城"
+                self.events.append((self.step, "P%d captured the enemy general at (%d,%d)" % (p, nr, nc)))
+                self.winner = p; self.reason = "general captured"
         else:
             self.army[nr][nc] -= moving
         return True
 
     def advance(self, mv0, mv1):
-        """双方各走一步，然后结算增兵。先后手每步轮换。"""
+        """Resolve both moves, alternating priority each step, then apply reinforcements."""
         mvs = [mv0, mv1]
         first = self.step % 2
         for p in (first, 1 - first):
@@ -259,12 +259,12 @@ class Game:
         self.moves.append([_mv_json(mv0), _mv_json(mv1)])
         self.step += 1
         if self.winner is None:
-            if self.step % 2 == 0:                       # 每回合：王城和已占城市 +1
+            if self.step % 2 == 0:                       # Add one troop to each general and occupied city every turn
                 for r in range(self.H):
                     for c in range(self.W):
                         if self.owner[r][c] >= 0 and self.terrain[r][c] in (CITY, GENERAL):
                             self.army[r][c] += 1
-            if self.step % 50 == 0:                      # 每 25 回合：所有己方格子 +1
+            if self.step % 50 == 0:                      # Add one troop to every owned tile every 25 turns
                 for r in range(self.H):
                     for c in range(self.W):
                         if self.owner[r][c] >= 0:
@@ -273,10 +273,10 @@ class Game:
                 s = self.scores()
                 k0, k1 = (s[0]["land"], s[0]["army"]), (s[1]["land"], s[1]["army"])
                 self.winner = 0 if k0 > k1 else 1 if k1 > k0 else -1
-                self.reason = "步数用尽，比占地（再比兵力）"
+                self.reason = "step limit reached (territory, then total troops)"
 
     def ascii(self):
-        """上帝视角的字符地图：# 山，· 空地，城市/王城/兵力用字母和数字。"""
+        """Render the full board using letters for players, numbers for troops and ## for mountains."""
         out = []
         for r in range(self.H):
             row = []
@@ -306,14 +306,14 @@ def _mv_json(mv):
         return "invalid"
 
 
-# ───────────────────────────── 陪练共用工具 ─────────────────────────────
+# ----------------------------- Shared tools for practice bots -----------------------------
 class _Base:
-    """陪练的公共部分：记住见过的地形，提供寻路。你的脚本可以参考，但不必照抄。"""
+    """Track the last known terrain and provide pathfinding for the built-in bots."""
     def __init__(self, player_id, seed=0):
         self.me = player_id
         self.rng = Rng(seed * 31 + player_id + 1)
-        self.known = None           # 记忆中的地形：None 未知 / EMPTY / MOUNTAIN / CITY / GENERAL
-        self.enemy_seen = {}        # 见过的敌方格子 -> 最后一次看到的步数
+        self.known = None           # None for unexplored tiles, otherwise EMPTY, MOUNTAIN, CITY or GENERAL
+        self.enemy_seen = {}        # Enemy tile mapped to the step when it was last visible
 
     def remember(self, obs):
         W, H = obs["width"], obs["height"]
@@ -336,7 +336,7 @@ class _Base:
         return False
 
     def dist_from(self, obs, targets, allow_city=False):
-        """从一组目标格出发的 BFS 距离图（不可达为 None）。"""
+        """Compute BFS distances from the target tiles. Unreachable tiles have distance None."""
         W, H = obs["width"], obs["height"]
         dist = [[None] * W for _ in range(H)]
         q = []
@@ -353,7 +353,7 @@ class _Base:
         return dist
 
     def step_toward(self, obs, r, c, dist):
-        """从 (r,c) 沿距离图往目标走一步，返回方向字母或 None。"""
+        """Return a direction from (r, c) toward the target, or None if there is no move."""
         best = None
         here = dist[r][c]
         for d, (dr, dc) in DIRS.items():
@@ -370,7 +370,7 @@ class _Base:
                 if own[r][c] == me and arm[r][c] >= min_army]
 
     def capture_moves(self, obs, allow_city):
-        """所有“走一步就能占下一个非己方格子”的走法：(得分, r, c, 方向)。"""
+        """Rank immediate captures as (score, -source_army, row, col, direction)."""
         me, own, arm, ter = self.me, obs["owner"], obs["army"], obs["terrain"]
         H, W = obs["height"], obs["width"]
         out = []
@@ -391,7 +391,7 @@ class _Base:
 
 
 class EasyBot(_Base):
-    """入门档：随机走，能占格子时偏向占格子。"""
+    """Choose moves at random with a preference for capturing tiles."""
     def move(self, obs):
         self.remember(obs)
         caps = self.capture_moves(obs, allow_city=True)
@@ -407,7 +407,7 @@ class EasyBot(_Base):
 
 
 class MidBot(_Base):
-    """中档：贪心扩张；攒出一支大军后直扑敌方（知道王城就打王城，否则往最近见过的敌方格子或未知区域走）。"""
+    """Expand greedily, then send a large stack toward the enemy general, known enemy tiles or unexplored land."""
     def target_dist(self, obs):
         if obs["enemy_general"]:
             return self.dist_from(obs, [obs["enemy_general"]])
@@ -424,14 +424,14 @@ class MidBot(_Base):
         tiles = self.my_tiles(obs)
         if not tiles: return None
         big = max(tiles)
-        if big[0] >= 14 + obs["turn"] // 8:                      # 大军出动
+        if big[0] >= 14 + obs["turn"] // 8:                      # Advance the main stack
             dist = self.target_dist(obs)
             if dist:
                 d = self.step_toward(obs, big[1], big[2], dist)
                 if d: return (big[1], big[2], d)
-        if caps:                                                 # 扩张：优先打敌人，其次占空地
+        if caps:                                                 # Prefer enemy tiles over empty land
             return caps[0][2:5]
-        # 没有可占的格子：把最大的一堆兵往最近的非己方格子挪
+        # Move the largest stack toward the nearest tile we do not own
         front = [(r, c) for r in range(obs["height"]) for c in range(obs["width"])
                  if obs["owner"][r][c] != self.me and not self.blocked(obs, r, c)]
         if front:
@@ -442,14 +442,14 @@ class MidBot(_Base):
 
 
 class HardBot(MidBot):
-    """高档：在中档基础上加四件事——主力沿途收编兵力；主动攻打打得下的中立城市；
-    王城受到明显威胁时回防；知道对方王城后集中主力直取。"""
+    """Gather troops along the route, take vulnerable neutral cities,
+    defend the general and converge on the enemy general once located."""
     def __init__(self, player_id, seed=0):
         _Base.__init__(self, player_id, seed)
         self.city_army = {}
 
     def step_pickup(self, obs, r, c, dist):
-        """和 step_toward 一样往目标走，但在同样近的走法里优先经过己方兵多的格子（顺路收编）。"""
+        """Break ties between equally short moves by gathering more friendly troops along the way."""
         here = dist[r][c]; best = None
         for d, (dr, dc) in DIRS.items():
             nr, nc = r + dr, c + dc
@@ -476,7 +476,7 @@ class HardBot(MidBot):
         tiles = self.my_tiles(obs)
         if not tiles: return None
 
-        # 1) 回防：王城 5 格内出现 8 兵以上、且比王城兵多的敌军
+        # 1) Defend against stacks within five tiles if they have at least eight troops and outnumber the general
         threat = None
         for (r, c) in self.enemy_seen:
             if obs["visible"][r][c] and abs(r - gr) + abs(c - gc) <= 5 and arm[r][c] >= 8 and arm[r][c] > arm[gr][gc]:
@@ -496,18 +496,18 @@ class HardBot(MidBot):
 
         big = max(tiles)
         others = [m for m in caps if (m[2], m[3]) != (big[1], big[2])]
-        # 2) 平时一半的步数留给扩张（用主力以外的格子）
+        # 2) Normally reserve every other step for expansion with a smaller stack
         if others and (turn < 20 or big[0] < 12 or obs["step"] % 2 == 0):
             return others[0][2:5]
         if turn >= 20 and big[0] >= 12:
             dist = None
-            if obs["enemy_general"]:                              # 3) 直取王城
+            if obs["enemy_general"]:                              # 3) Head for the enemy general
                 dist = self.dist_from(obs, [obs["enemy_general"]])
             else:
                 reach = self.dist_from(obs, [(big[1], big[2])], allow_city=True)
                 cities = [(reach[r][c], r, c) for (r, c), a in self.city_army.items()
                           if reach[r][c] is not None and a + 2 < big[0] and reach[r][c] <= 12]
-                if cities:                                        # 4) 打得下的城市
+                if cities:                                        # 4) Take a city within reach
                     _, cr, cc = min(cities)
                     dist = self.dist_from(obs, [(cr, cc)], allow_city=True)
                 else:
@@ -528,20 +528,20 @@ class HardBot(MidBot):
 BUILTIN = {"easy": EasyBot, "mid": MidBot, "hard": HardBot}
 
 
-# ───────────────────────────── 加载与对局 ─────────────────────────────
+# ----------------------------- Bot loading and matches -----------------------------
 def load_bot_class(spec):
-    """spec 是陪练名（easy/mid/hard）或一个 .py 文件路径（文件里要有 class Bot）。"""
+    """Load easy, mid or hard, or import a Python file that defines a Bot class."""
     if spec in BUILTIN:
         return BUILTIN[spec], spec
     path = os.path.abspath(spec)
     if not os.path.exists(path):
-        raise SystemExit("找不到脚本：%s（陪练可选 easy / mid / hard）" % spec)
+        raise SystemExit("Bot file %s was not found. You can also choose easy, mid or hard." % spec)
     name = "userbot_%s" % hashlib.sha256(path.encode()).hexdigest()[:8]
     sp = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(sp)
     sp.loader.exec_module(mod)
     if not hasattr(mod, "Bot"):
-        raise SystemExit("%s 里没有 class Bot" % spec)
+        raise SystemExit("%s must define a Bot class." % spec)
     return mod.Bot, os.path.basename(path)
 
 
@@ -551,12 +551,12 @@ def make_bot(cls, pid, seed):
             return cls(*args)
         except TypeError:
             continue
-    raise SystemExit("无法创建 Bot：__init__ 应为 (self, player_id, seed)")
+    raise SystemExit("Could not create the bot. Use __init__(self, player_id, seed).")
 
 
 def run_game(cls_a, cls_b, seed, swap=False, enforce_time=True, log=None, ascii_every=0, board=None):
-    """cls_a 始终是我们关心的一方。swap=False 时它是 P0，swap=True 时它是 P1（并交换出生点）。
-    返回 dict：winner_is_a(True/False/None), steps, reason, stats, game。"""
+    """Report results from the perspective of cls_a, which plays as P0 by default and P1 with swap=True.
+    Return winner_is_a (True, False or None for a draw), steps, reason, stats, a_pid and game."""
     g = Game(seed, board=board)
     a_pid = 1 if swap else 0
     classes = [cls_b, cls_a] if swap else [cls_a, cls_b]
@@ -573,7 +573,7 @@ def run_game(cls_a, cls_b, seed, swap=False, enforce_time=True, log=None, ascii_
         if enforce_time and time.perf_counter() - t0 > INIT_TIME_LIMIT:
             stats[p]["overtime"] += 1
     if log:
-        log("地图种子 %d，大小 %dx%d，P0 王城 %s，P1 王城 %s" % (seed, g.W, g.H, g.generals[0], g.generals[1]))
+        log("Seed %d | Map %dx%d | P0 general %s | P1 general %s" % (seed, g.W, g.H, g.generals[0], g.generals[1]))
     ev_i = 0
     while g.winner is None:
         mvs = [None, None]
@@ -585,7 +585,7 @@ def run_game(cls_a, cls_b, seed, swap=False, enforce_time=True, log=None, ascii_
                 mv = bots[p].move(obs)
             except Exception:
                 mv = None; stats[p]["errors"] += 1
-                if not stats[p]["first_error"]: stats[p]["first_error"] = "第 %d 步：%s" % (g.step, traceback.format_exc(limit=3))
+                if not stats[p]["first_error"]: stats[p]["first_error"] = "Step %d | %s" % (g.step, traceback.format_exc(limit=3))
             dt = time.perf_counter() - t0
             stats[p]["t_sum"] += dt
             if dt > stats[p]["t_max"]: stats[p]["t_max"] = dt
@@ -598,15 +598,15 @@ def run_game(cls_a, cls_b, seed, swap=False, enforce_time=True, log=None, ascii_
         if log:
             while ev_i < len(g.events):
                 s, text = g.events[ev_i]; ev_i += 1
-                log("  回合 %3d  %s" % (s // 2, text))
+                log("  Turn %3d  %s" % (s // 2, text))
             if g.step % 50 == 0 or g.winner is not None:
                 sc = g.scores()
-                log("回合 %3d | P0 占地 %3d 兵力 %4d | P1 占地 %3d 兵力 %4d" % (g.step // 2, sc[0]["land"], sc[0]["army"], sc[1]["land"], sc[1]["army"]))
+                log("Turn %3d | P0 land %3d troops %4d | P1 land %3d troops %4d" % (g.step // 2, sc[0]["land"], sc[0]["army"], sc[1]["land"], sc[1]["army"]))
             if ascii_every and (g.step % (ascii_every * 2) == 0 or g.winner is not None):
                 log(g.ascii()); log("")
     res = None if g.winner == -1 else (g.winner == a_pid)
     if log:
-        log("结束：%s，原因：%s，共 %d 回合" % ("平局" if g.winner == -1 else "P%d 获胜" % g.winner, g.reason, g.step // 2))
+        log("%s | %s | %d turns" % ("Draw" if g.winner == -1 else "P%d wins" % g.winner, g.reason, g.step // 2))
     return {"winner_is_a": res, "steps": g.step, "reason": g.reason, "stats": stats, "a_pid": a_pid, "game": g}
 
 
@@ -617,14 +617,14 @@ def replay_dict(g, name0, name1):
             "winner": g.winner, "reason": g.reason, "steps": g.step}
 
 
-# ───────────────────────────── 命令行 ─────────────────────────────
+# ----------------------------- Command line -----------------------------
 def _opt(argv, name, default, cast=int):
     if name in argv:
         i = argv.index(name)
         try:
             v = cast(argv[i + 1])
         except Exception:
-            raise SystemExit("参数 %s 需要一个值" % name)
+            raise SystemExit("Option %s requires a value." % name)
         del argv[i:i + 2]
         return v
     return default
@@ -640,22 +640,22 @@ def cmd_match(argv):
     official_dir = _opt(argv, "--official-maps", "", str)
     rdir = _opt(argv, "--save-replays", "", str); no_time = _flag(argv, "--no-time-limit")
     if len(argv) < 2:
-        raise SystemExit("用法：match <脚本A> <脚本B> [--games 40] [--seed 1] [--official-maps 目录] [--save-replays 目录] [--no-time-limit]")
+        raise SystemExit("python generals_arena.py match <bot-A> <bot-B> [--games 40] [--seed 1] [--official-maps DIR] [--save-replays DIR] [--no-time-limit]")
     cls_a, name_a = load_bot_class(argv[0]); cls_b, name_b = load_bot_class(argv[1])
     games += games % 2
     boards = {}
     if official_dir:
         if not os.path.isdir(official_dir):
-            raise SystemExit("官方地图目录不存在：%s" % official_dir)
+            raise SystemExit("Map directory %s does not exist." % official_dir)
         paths = sorted(name for name in os.listdir(official_dir) if name.endswith(".gioreplay"))
         if len(paths) != games // 2:
-            raise SystemExit("本场需要 %d 张官方地图，目录中找到 %d 张" % (games // 2, len(paths)))
+            raise SystemExit("Expected %d maps for this match, found %d." % (games // 2, len(paths)))
         seen = set()
         for i, name in enumerate(paths):
             board = load_official_map(os.path.join(official_dir, name))
             signature = json.dumps(board, separators=(",", ":"))
             if signature in seen:
-                raise SystemExit("官方地图重复：%s" % name)
+                raise SystemExit("Duplicate map in %s." % name)
             seen.add(signature)
             boards[i] = board
     w = l = d = 0; steps = 0; lost = []
@@ -668,7 +668,7 @@ def cmd_match(argv):
             st = r["stats"][r["a_pid"]]
             for k in ("illegal", "errors", "overtime", "t_sum"): agg[k] += st[k]
             agg["t_max"] = max(agg["t_max"], st["t_max"]); agg["moves"] += r["steps"]
-            if st["first_error"] and not agg["first_error"]: agg["first_error"] = "[种子 %d%s] %s" % (seed, " 换边" if swap else "", st["first_error"])
+            if st["first_error"] and not agg["first_error"]: agg["first_error"] = "[seed %d%s] %s" % (seed, ", swapped" if swap else "", st["first_error"])
             steps += r["steps"]
             if r["winner_is_a"] is True: w += 1
             elif r["winner_is_a"] is False:
@@ -680,14 +680,14 @@ def cmd_match(argv):
                 with open(os.path.join(rdir, "seed%d%s.json" % (seed, "_swap" if swap else "")), "w", encoding="utf-8") as f:
                     json.dump(replay_dict(r["game"], n0, n1), f, separators=(",", ":"))
     n = w + l + d
-    print("%s 对 %s：%d 局（%d 张图，每张换边各打一次）" % (name_a, name_b, n, n // 2))
-    print("  胜 %d  负 %d  平 %d   胜率 %.1f%%   平均 %.0f 回合   用时 %.1f 秒" % (w, l, d, 100.0 * (w + 0.5 * d) / n, steps / 2.0 / n, time.time() - t0))
-    print("  %s 的运行情况：非法走法 %d 次，抛异常 %d 次，超时 %d 次，平均每步 %.2f 毫秒，最慢一步 %.1f 毫秒"
+    print("%s vs %s | %d games | Maps %d | Two games per map with sides swapped" % (name_a, name_b, n, n // 2))
+    print("  Wins %d  Losses %d  Draws %d  Score %.1f%% (half a point per draw)  Avg. turns %.0f  Elapsed %.1f s" % (w, l, d, 100.0 * (w + 0.5 * d) / n, steps / 2.0 / n, time.time() - t0))
+    print("  %s | Illegal moves %d  Exceptions %d  Timeouts %d  Mean move time %.2f ms  Slowest move %.1f ms"
           % (name_a, agg["illegal"], agg["errors"], agg["overtime"], 1000 * agg["t_sum"] / max(1, agg["moves"]), 1000 * agg["t_max"]))
     if agg["first_error"]:
-        print("  第一次异常：\n" + agg["first_error"])
+        print("  First exception\n" + agg["first_error"])
     if lost:
-        print("  输掉的对局（种子，带 s 表示换边）：" + " ".join(lost[:40]) + (" ..." if len(lost) > 40 else ""))
+        print("  Losses by seed (s means sides swapped)  " + " ".join(lost[:40]) + (" ..." if len(lost) > 40 else ""))
         ex = lost[0]
         replay_seed = int(ex.rstrip("s"))
         map_option = ""
@@ -695,7 +695,7 @@ def cmd_match(argv):
             path = os.path.join(official_dir, paths[replay_seed - seed0]).replace(os.sep, "/")
             map_option = ' --official-map "%s"' % path
         swap_option = " --swap" if ex.endswith("s") else ""
-        print("  复盘其中一局：python generals_arena.py play %s %s --seed %d%s%s"
+        print("  Replay a loss\n  python generals_arena.py play %s %s --seed %d%s%s"
               % (argv[0], argv[1], replay_seed, map_option, swap_option))
 
 
@@ -704,19 +704,19 @@ def cmd_play(argv):
     official_map = _opt(argv, "--official-map", "", str)
     out = _opt(argv, "--log", "", str); rfile = _opt(argv, "--save-replay", "", str); no_time = _flag(argv, "--no-time-limit")
     if len(argv) < 2:
-        raise SystemExit("用法：play <脚本A> <脚本B> [--seed 1] [--official-map 文件] [--swap] [--ascii 25] [--log 文件] [--save-replay 文件] [--no-time-limit]")
+        raise SystemExit("python generals_arena.py play <bot-A> <bot-B> [--seed 1] [--official-map FILE] [--swap] [--ascii 25] [--log FILE] [--save-replay FILE] [--no-time-limit]")
     cls_a, name_a = load_bot_class(argv[0]); cls_b, name_b = load_bot_class(argv[1])
     lines = []
     def log(s):
         lines.append(s); print(s)
     n0, n1 = (name_b, name_a) if swap else (name_a, name_b)
-    log("P0 = %s，P1 = %s（字符地图里 a/A 是 P0，b/B 是 P1，大写是王城，* 是城市，## 是山）" % (n0, n1))
+    log("P0 = %s (a/A) | P1 = %s (b/B) | Uppercase letters mark generals, * marks a city and ## marks a mountain." % (n0, n1))
     board = load_official_map(official_map) if official_map else None
     r = run_game(cls_a, cls_b, seed, swap=swap, enforce_time=not no_time, log=log, ascii_every=every, board=board)
     for p in range(2):
         st = r["stats"][p]
-        log("P%d 运行情况：非法走法 %d，异常 %d，超时 %d，最慢一步 %.1f 毫秒" % (p, st["illegal"], st["errors"], st["overtime"], 1000 * st["t_max"]))
-        if st["first_error"]: log("P%d 第一次异常：\n%s" % (p, st["first_error"]))
+        log("P%d | Illegal moves %d  Exceptions %d  Timeouts %d  Slowest move %.1f ms" % (p, st["illegal"], st["errors"], st["overtime"], 1000 * st["t_max"]))
+        if st["first_error"]: log("P%d first exception\n%s" % (p, st["first_error"]))
     if out:
         with open(out, "w", encoding="utf-8") as f: f.write("\n".join(lines) + "\n")
     if rfile:
@@ -724,7 +724,7 @@ def cmd_play(argv):
 
 
 def selftest_code(nonce):
-    """用口令派生种子，实际打 4 局陪练对局，把终局状态做哈希。只有真的运行了代码才能得到正确结果。"""
+    """Derive seeds from the nonce, run four practice games and hash their final states."""
     base = int(hashlib.sha256(("generals-arena|" + VERSION + "|" + str(nonce)).encode("utf-8")).hexdigest()[:8], 16) % 1000000
     h = hashlib.sha256()
     pairs = [(MidBot, HardBot), (HardBot, EasyBot)]
@@ -739,20 +739,20 @@ def cmd_selftest(argv):
     t0 = time.time()
     code = selftest_code(nonce)
     print("Python %s" % sys.version.split()[0])
-    print("口令：%s" % nonce)
-    print("校验码：%s" % code)
-    print("用时 %.1f 秒。请把上面三行原样回报给主办方。" % (time.time() - t0))
+    print("Nonce  %s" % nonce)
+    print("Verification code  %s" % code)
+    print("Self-test completed in %.1f seconds." % (time.time() - t0))
 
 
-RULES = """规则摘要（完整版见 README.md）
-1. 地图有山、中立城市和双方王城。本地生成的练习图每边 16~22 格；导入的官方地图沿用原棋盘。
-2. 一局最多 {MAX_STEPS} 步，每 2 步算 1 回合。每步每方最多走一次：把一格的兵推到上下左右相邻的一格。
-3. 走子时原地留 1 个兵，其余全部移动；也可以只走一半（向下取整）。兵力不足 2 的格子不能走。
-4. 走进己方格子：兵力相加。走进别人的或中立的格子：兵多于对方则占领，剩余为差值；否则对方减去你的兵。
-5. 每回合结束，王城和你占的城市各 +1 兵；每 25 回合，你的所有格子各 +1 兵。
-6. 你只能看见自己格子周围一圈（含斜角）。看不见的山和城都显示为“迷雾障碍”，分不出是哪种。
-7. 占领对方王城立即获胜。{MAX_STEPS} 步打完则比占地，再比总兵力，都相同算平局。
-8. 每步思考上限 50 毫秒，超时或抛异常这一步作废；非法走法等于原地不动。""".format(MAX_STEPS=MAX_STEPS)
+RULES = """Game rules
+1. Each board has mountains, neutral cities and two generals. Generated boards are 16 to 22 tiles wide and tall. Imported maps keep their original dimensions.
+2. A game lasts up to {MAX_STEPS} steps. Two steps make one turn. Each player may move once per step, up, down, left or right. Mountains block movement.
+3. A move requires at least two troops. Send all but one, or send half the stack rounded down.
+4. Friendly troops merge. On other tiles, the larger army wins and loses one troop per opposing troop. On a tie, the defender keeps the tile with zero troops.
+5. Each general and occupied city gains one troop per turn. Every 25 turns, all owned tiles gain another troop.
+6. You see your own tiles and their neighbors, including diagonals. Mountains and cities look identical in the fog.
+7. Capture the enemy general to win immediately. At {MAX_STEPS} steps, the player with more land wins. Total troops break ties. Equal totals mean a draw.
+8. The default time limit is 50 ms per move. An illegal move, an exception or a timeout costs you that step.""".format(MAX_STEPS=MAX_STEPS)
 
 
 def main():
@@ -765,7 +765,7 @@ def main():
     elif cmd == "selftest": cmd_selftest(rest)
     elif cmd == "rules": print(RULES)
     else:
-        raise SystemExit("未知命令 %s。可用：match / play / selftest / rules" % cmd)
+        raise SystemExit("Unknown command %s. Choose match, play, selftest or rules." % cmd)
 
 
 if __name__ == "__main__":

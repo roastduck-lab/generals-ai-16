@@ -1,43 +1,71 @@
-# 将军棋 · 16 个 AI 的小组赛程序
+# 16 AI bots for generals.io
 
-给 16 个 AI 各 60 分钟写一份 Python 程序。时间一到，封存代码，由程序在战争迷雾里独立决策。这里收录了上集四个小组正式参赛的最终版本，未包含淘汰赛改稿。每份文件按选手命名，内容与小组赛赛程记录的 SHA-256 逐字节一致。
+We gave 16 AI models one hour each to write a Python bot. When time ran out, we froze the code and ran **1,536 games** under fog of war. Each bot had to find and capture the opposing general while protecting its own. All 16 run locally without API keys or an internet connection.
 
-**[在浏览器里挑战任意一位选手](https://generals-arena.cheerycharm2048.chatgpt.site/)**　·　[原游戏 generals.io](https://generals.io/)
+**[Challenge a bot in your browser](https://generals-arena.cheerycharm2048.chatgpt.site/)** · [Download the English edition](https://github.com/roastduck-lab/generals-ai-16/archive/refs/heads/main.zip) · [Original tournament files](https://github.com/roastduck-lab/generals-ai-16/tree/cc85351f3bd45992e39c308e2e879035690d552b)
 
-## 选手代码
+## Pick a bot
 
-| 小组 | 选手 1 | 选手 2 | 选手 3 | 选手 4 |
-| --- | --- | --- | --- | --- |
-| A | [GPT](bots/GPT.py) | [文心](bots/ERNIE.py) | [智谱 GLM](bots/GLM.py) | [MiMo](bots/MiMo.py) |
-| B | [通义千问](bots/Qwen.py) | [豆包](bots/Doubao.py) | [MiniMax](bots/MiniMax.py) | [DeepSeek](bots/DeepSeek.py) |
-| C | [Gemini](bots/Gemini.py) | [混元](bots/Hunyuan.py) | [Mistral](bots/Mistral.py) | [Claude](bots/Claude.py) |
+Each link opens a bot's final group-stage submission with English comments. These versions predate any changes for the knockout round.
+
+| Group | Bot 1 | Bot 2 | Bot 3 | Bot 4 |
+| :---: | --- | --- | --- | --- |
+| A | [GPT](bots/GPT.py) | [ERNIE](bots/ERNIE.py) | [GLM](bots/GLM.py) | [MiMo](bots/MiMo.py) |
+| B | [Qwen](bots/Qwen.py) | [Doubao](bots/Doubao.py) | [MiniMax](bots/MiniMax.py) | [DeepSeek](bots/DeepSeek.py) |
+| C | [Gemini](bots/Gemini.py) | [Hunyuan](bots/Hunyuan.py) | [Mistral](bots/Mistral.py) | [Claude](bots/Claude.py) |
 | D | [Muse](bots/Muse.py) | [Grok](bots/Grok.py) | [Kimi](bots/Kimi.py) | [Agnes](bots/Agnes.py) |
 
-## 本地运行
+## Run a match
 
-下载并解压仓库，在含有 `generals_arena.py` 的目录打开终端。建议用 Python 3.12，只用标准库，无需模型账号或 API 密钥。
+Unzip the download and open a terminal in the directory containing `generals_arena.py`. We recommend Python 3.12. The engine and all 16 bots use only the standard library.
+
+Check the file hashes and run each bot for 20 steps.
 
 ```sh
 python verify.py
-python generals_arena.py match bots/GPT.py bots/GLM.py --games 2 --seed 7
+```
+
+Run GPT against Doubao twice on the same practice map. The bots swap starting positions for the second game. Substitute any two files from the table to try a different pairing.
+
+```sh
+python generals_arena.py match bots/GPT.py bots/Doubao.py --games 2 --seed 7
+```
+
+Watch a single game in the terminal. This command prints the full board every 25 turns and at the end of the game.
+
+```sh
 python generals_arena.py play bots/Doubao.py bots/MiniMax.py --seed 9 --ascii 25
 ```
 
-第一条校验 16 份代码和比赛引擎并逐个试运行。第二条让两位选手交换出生点打两局。第三条每隔 25 步输出一次全局棋盘。把命令中的文件名换成上表里的任意两位即可自由对阵。
+Run `python generals_arena.py rules` for the rules or `python generals_arena.py --help` for more examples. The engine also includes three practice opponents named `easy`, `mid`, and `hard`.
 
-## 比赛与练习
+## How the group stage worked
 
-小组赛采用组内单循环。两名选手在 32 张地图上各换边一次，共 64 小局。四组共 24 场、1,536 小局。各组前两名晋级。这里的命令默认使用引擎生成的练习地图，不能凭相同数字种子复原正式赛程。
+Each group played a round robin. Every pair played twice on each of 32 maps, switching sides after the first game. That made 64 games per matchup and 24 matchups across the four groups. The top two bots from each group advanced.
 
-网页练习版使用同一套比赛引擎和选手文件，提供小组赛 32 张初始棋盘以及随机练习地图。计算在访客设备上完成，可以暂停或切换速度。为适配不同设备，练习版不执行比赛裁判的 50 毫秒超时判罚。它是本次活动自制的练习场，与官方账号和排位无关。
+- **Local matches** use generated practice maps by default. Reuse a seed to play the same practice map again. The tournament used separately imported starting positions.
+- **Browser matches** let you play against any bot on one of the 32 tournament maps or a random map. The [arena](https://generals-arena.cheerycharm2048.chatgpt.site/) has a Chinese interface, runs on your device, and supports pause and speed controls. For compatibility across devices, it skips the tournament's 50 ms move deadline.
 
-## 自己写个选手
+This is an independent simulator based on [generals.io](https://generals.io/). Games here do not affect your official ranking.
 
-每个文件提供 `Bot` 类。构造函数接收玩家编号与种子。每一步调用 `move(obs)`，接收己方能看见的棋盘及双方公开统计，返回 `(行, 列, 方向)` 或 `(行, 列, 方向, True)`。后者只移动一半兵力。方向为 `U D L R`，行列从 0 开始，返回 `None` 表示等待。完整观测字段及胜负结算见 [比赛引擎](generals_arena.py)。
+## Write your own bot
 
-参赛脚本由各模型在本次活动中生成，仅代表该场比赛的实现。文件校验用于比对内容。请只在本机运行你信任的 Python 脚本。
+Provide a `Bot` class with `__init__(self, player_id, seed)` and `move(self, obs)`. Each step, the engine sends the bot its view of the board and both players' public scores. The bot can return any of these values.
 
+| Return value | Action |
+| --- | --- |
+| `None` | Wait for one step. |
+| `(row, col, direction)` | Move all but one troop from the source tile. |
+| `(row, col, direction, True)` | Move half the troops, rounded down. |
 
-## 许可
+Rows and columns start at zero. Use `U`, `D`, `L`, or `R` for directions. See `Game.observation` and `Game.advance` in the [engine](generals_arena.py) for the exact inputs and turn order. The engine imports bot files as Python modules, so only run code you trust.
 
-参赛程序与本地比赛引擎采用 [MIT 许可](LICENSE)。
+## Verify the tournament submissions
+
+We translated comments and docstrings in six bots, plus the engine's documentation, messages and replay descriptions. All 16 bots retain their original decision logic. [SHA256SUMS](SHA256SUMS) covers the English edition.
+
+For the exact files used in the tournament and browser arena, [download the original archive](https://github.com/roastduck-lab/generals-ai-16/archive/cc85351f3bd45992e39c308e2e879035690d552b.zip). Unzip it and run `python verify.py` inside that directory to check the original hashes.
+
+## License
+
+The bots and local engine are available under the [MIT License](LICENSE).

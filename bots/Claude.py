@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""my_bot.py —— Claude 的参赛脚本（将军棋）。只用标准库，只通过 obs 获取信息。"""
+"""Claude tournament bot. Uses only the standard library and the data in obs."""
 
 P = {
-    'res_frac': 0.12,     # 王城预留兵力占敌方机动兵力的比例
+    'res_frac': 0.12,     # General reserve as a fraction of the enemy mobile force
     'res_min': 4,
-    'atk_frac': 0.2,     # 主力达到己方机动兵力的这个比例就出击
+    'atk_frac': 0.2,     # Share of our mobile force required for the main stack to advance
     'atk_min': 8,
-    'gather_eff': 0.25,   # 收编的最低效率 (兵/步)
+    'gather_eff': 0.25,   # Minimum troops gained per step when gathering
     'city_dist': 9,
     'city_turn': 40,
     'def_margin': 3,
@@ -45,9 +45,9 @@ class Bot:
             if c < W - 1: l.append(i + 1)
             nb.append(l)
         self.nb = nb
-        self.tm = [-1] * N          # 记忆地形：-1 未知 0 空 1 山 2 城 3 王 4 迷雾障碍
+        self.tm = [-1] * N          # Last known terrain (-1 unknown, 0 empty, 1 mountain, 2 city, 3 general, 4 hidden obstacle)
         self.seen = [False] * N
-        self.eown = [False] * N     # 记忆中属于敌方
+        self.eown = [False] * N     # Tiles last seen under enemy control
         self.earmy = [0] * N
         self.cityarmy = {}
         self.prev_mine = [False] * N
@@ -159,7 +159,7 @@ class Bot:
         en_army, en_land = sc[en]["army"], sc[en]["land"]
         garmy = arm[g]
 
-        # 通行表
+        # Passable tiles
         block = [False] * N
         blockD = [False] * N
         for i in range(N):
@@ -172,7 +172,7 @@ class Bot:
                 if not eown[i]:
                     blockD[i] = True
 
-        # 1) 斩首
+        # 1) Capture the enemy general
         if eg >= 0 and vis[eg] and own[eg] == en:
             best = -1
             for j in nb[eg]:
@@ -181,7 +181,7 @@ class Bot:
             if best >= 0:
                 self.tag='kill'; return self._mv(best, eg)
 
-        # 2) 回防
+        # 2) Reinforce our general
         dG = self._bfs([g], blockD)
         threat = None
         for i in range(N):
@@ -229,21 +229,21 @@ class Bot:
                 if bk:
                     self.tag='defgather'; return self._mv(j, bk[1])
 
-        # 王城预留
+        # Reserve troops at the general
         danger_pool = max(0, en_army - en_land)
         if self.contact or turn >= 60:
             reserve = max(P['res_min'], int(P['res_frac'] * danger_pool))
         else:
             reserve = 0
 
-        # 主力有效性
+        # Check that the main stack is still available
         main = self.main
         if main < 0 or not mine[main] or arm[main] < 4 or main == g:
             main = -1
             self.attack = False
         self.main = main
 
-        # 2b) 猎杀闯入的敌方大军
+        # 2b) Intercept large enemy stacks in our territory
         ht = -1
         for i in range(N):
             if vis[i] and own[i] == en and arm[i] >= P['hunt_min'] and (ht < 0 or arm[i] > arm[ht]):
@@ -255,7 +255,7 @@ class Bot:
                     hm = i
             if hm >= 0:
                 dh = self._bfs([ht], block)
-                # 选最近的够强的
+                # Choose the closest stack strong enough to intercept
                 bm = -1
                 for i in range(N):
                     if mine[i] and i != g and arm[i] - 1 > arm[ht] + 1 and dh[i] > 0:
@@ -268,7 +268,7 @@ class Bot:
                         return mv
 
         def do_expand(only1=False, loose=False):
-            # 3c) 向中立空地扩张
+            # 3c) Expand into empty neutral tiles
             neut = [i for i in range(N) if not mine[i] and not block[i] and not eown[i] and own[i] == -1]
             if neut:
                 dN = self._bfs(neut, block, mine)
@@ -308,7 +308,7 @@ class Bot:
                                 continue
                             if mvn <= arm[k]:
                                 continue
-                            # 偏好远离王城、周围未知多的格子
+                            # Favor tiles far from our general with many unexplored neighbors
                             unk = 0
                             for q in nb[k]:
                                 if not mine[q] and not block[q]:
@@ -325,7 +325,7 @@ class Bot:
 
             return None
 
-        # ---- 开局：只扩张
+        # Focus on expansion in the opening
         if turn < P['open_turn']:
             mv = do_expand()
             if mv:
@@ -334,7 +334,7 @@ class Bot:
                 return do_expand(False, True)
             return None
 
-        # ---- 选主力
+        # Select the main stack
         if main < 0:
             bsel = -1
             for i in range(N):
@@ -348,7 +348,7 @@ class Bot:
         self.main = main
         self.attack = main >= 0 and arm[main] >= P['atk_min']
 
-        # 王城分兵：王城兵力远超主力时，分一半出去当主力
+        # If the general has far more troops, send half out as the new main stack
         big_e = 0
         for i in range(N):
             if eown[i]:

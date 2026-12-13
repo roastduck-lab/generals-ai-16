@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""MiniMax 的将军棋脚本。
+"""MiniMax tournament bot for generals.io.
 
-思路：记忆见过的地形和城市守军；每一步在“斩首、回防、吃城、出征、扩张、集结”
-几类走法里按分数挑一个。王城周围出现敌兵时优先守家；主力够大就直奔对方王城，
-沿途顺路收编兵力；其余的兵用来占空地和并入主力。
+Remember terrain and city garrisons. Score moves and defend the general when
+enemies approach. Once the main stack is large enough, head for the enemy
+general and collect troops en route. Other stacks expand or join the main stack.
 """
 
 import heapq
@@ -14,12 +14,12 @@ DLIST = (('U', -1, 0), ('D', 1, 0), ('L', 0, -1), ('R', 0, 1))
 EMPTY, MOUNTAIN, CITY, GENERAL = 0, 1, 2, 3
 FOG, FOG_OBSTACLE = -1, -2
 
-ATT_BASE = 16        # 出征门槛 = ATT_BASE + turn // ATT_DIV
+ATT_BASE = 16        # Attack threshold = ATT_BASE + turn // ATT_DIV
 ATT_DIV = 8
 HUNT_MIN = 12
 GATHER_MIN = 4
 CITY_REACH = 12
-RESERVE = 10         # 王城出兵时留下的守备
+RESERVE = 10         # Keep these troops behind when moving from the general
 MARCH_SCORE = 75
 GATHER_BASE = 30
 GATHER_K = 0.5
@@ -38,7 +38,7 @@ class Bot:
         self.egen = None
         self.t0 = 0.0
 
-    # ---------- 记忆 ----------
+    # ---------- Map memory ----------
     def upd(self, obs):
         H, W = obs["height"], obs["width"]
         if self.known is None:
@@ -65,7 +65,7 @@ class Bot:
         if obs["enemy_general"]:
             self.egen = tuple(obs["enemy_general"])
 
-    # ---------- 距离图 ----------
+    # ---------- Distance maps ----------
     def bfs(self, obs, sources):
         H, W = obs["height"], obs["width"]
         known = self.known
@@ -155,7 +155,7 @@ class Bot:
                 best = (key, d)
         return best[1] if best else None
 
-    # ---------- 主逻辑 ----------
+    # ---------- Move selection ----------
     def move(self, obs):
         self.t0 = time.perf_counter()
         try:
@@ -164,7 +164,7 @@ class Bot:
             return self.simple(obs)
 
     def simple(self, obs):
-        """出异常或超时时的保底：能占就占。"""
+        """Take an available tile if the main search fails or runs out of time."""
         try:
             me = self.me
             own, arm, ter = obs["owner"], obs["army"], obs["terrain"]
@@ -218,7 +218,7 @@ class Bot:
         egen = self.egen
         attack = main_a >= ATT_BASE + turn // ATT_DIV
 
-        # ---- 王城距离与威胁 ----
+        # ---- Distance to our general and nearby threats ----
         dgen = self.bfs(obs, [gen])
         gen_a = arm[gen[0]][gen[1]]
         enemy_close = False
@@ -236,7 +236,7 @@ class Bot:
                     threat = (a, r, c)
         gen_guard = enemy_close or (near_army > 0 and gen_a <= 12 + 2 * near_army)
 
-        # ---- 1. 斩首 ----
+        # ---- 1. Capture the enemy general ----
         if egen is not None and vis[egen[0]][egen[1]] and own[egen[0]][egen[1]] == en:
             best = None
             for a, r, c in mine:
@@ -249,7 +249,7 @@ class Bot:
                     if (r + dr, c + dc) == egen:
                         return (r, c, d)
 
-        # ---- 已知的中立/敌方城市 ----
+        # ---- Known neutral and enemy cities ----
         cities = []
         for (r, c), g in self.city_army.items():
             if own[r][c] == me:
@@ -259,7 +259,7 @@ class Bot:
             else:
                 cities.append((r, c, g + 4, False))
 
-        # ---- 2. 候选占领 ----
+        # ---- 2. Candidate captures ----
         caps = []
         for a, r, c in mine:
             is_gen = (r, c) == gen
@@ -281,7 +281,7 @@ class Bot:
                 if t == GENERAL and o == en:
                     s = 1e9
                 elif is_gen and enemy_close:
-                    # 敌兵逼近时王城不轻易离开；只有能吃掉眼前这股敌兵且余部够多才出击
+                    # Under threat, move from the general only if we can capture the approaching stack and keep a reserve
                     if o == en and a - 1 - ta >= 6:
                         s = 150
                     else:
@@ -311,7 +311,7 @@ class Bot:
         if caps and caps[0][0] >= 10000:
             return caps[0][1:4]
 
-        # ---- 3. 回防 ----
+        # ---- 3. Return to defend the general ----
         if threat is not None:
             ta, tr, tc = threat
             for s, r, c, d in caps:
@@ -331,7 +331,7 @@ class Bot:
                 if d:
                     return (mr, mc, d)
 
-        # ---- 4. 城市：能吃得下的城市，直接走过去吃掉 ----
+        # ---- 4. Move directly toward a city we can take ----
         if cities:
             cand = None
             for (cr, cc, g, e) in cities:
@@ -345,7 +345,7 @@ class Bot:
                     if dd is None or dd > CITY_REACH:
                         continue
                     if attack and dd > 3:
-                        continue          # 已经要出征了，不为远处的城市耽误
+                        continue          # Skip distant cities when the main stack is ready to advance
                     key = (dd - (6 if e else 0), -a)
                     if cand is None or key < cand[0]:
                         cand = (key, r, c, a, cd, g)
@@ -358,7 +358,7 @@ class Bot:
         if caps and caps[0][0] >= 88:
             return caps[0][1:4]
 
-        # ---- 5. 统一打分：出征 / 扩张 / 集结 ----
+        # ---- 5. Score attacks, expansion and troop gathering together ----
         cands = []
         if attack:
             cands.append((MARCH_SCORE, 0, mr, mc, main_a))
@@ -396,7 +396,7 @@ class Bot:
         if caps:
             return caps[0][1:4]
 
-        # ---- 6. 兜底：把最大的一堆兵往最近的非己方格子挪 ----
+        # ---- 6. Fallback. Move the largest stack toward the nearest tile we do not own ----
         if time.perf_counter() - self.t0 > TIME_BUDGET:
             return None
         front = [(r, c) for r in range(H) for c in range(W)

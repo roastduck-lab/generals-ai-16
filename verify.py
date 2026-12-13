@@ -1,4 +1,4 @@
-"""Check exact file bytes and run one game step for each entrant. Offline."""
+"""Check file hashes and run each bot offline for 20 steps."""
 from pathlib import Path
 from hashlib import sha256
 import sys

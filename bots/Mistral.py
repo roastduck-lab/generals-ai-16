@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Mistral 将军棋 bot 最终版：迷雾记忆 + 贪心扩张/抢城 + 主力行军收编 + 王城防守 + 终局管理。"""
+"""Mistral tracks hidden terrain, expands greedily, gathers troops, defends its general and manages the endgame."""
 DIRS = {'U': (-1, 0), 'D': (1, 0), 'L': (0, -1), 'R': (0, 1)}
 EMPTY, MOUNTAIN, CITY, GENERAL = 0, 1, 2, 3
 FOG, FOG_OBSTACLE = -1, -2
@@ -150,7 +150,7 @@ class Bot(_Base):
         tiles = self.my_tiles(obs)
         if not tiles:
             return None
-        # ---- 防守王城：敌军压近且多于王城兵力时，反吃或回防 ----
+        # Intercept a nearby enemy that outnumbers our general or send reinforcements
         threat = None
         for (r, c) in self.enemy_seen:
             if vis[r][c] and abs(r - gr) + abs(c - gc) <= 5 and arm[r][c] >= 8 and arm[r][c] > arm[gr][gc]:
@@ -170,7 +170,7 @@ class Bot(_Base):
                 if d:
                     return (r, c, d)
         big = max(tiles)
-        # ---- 终局：700 回合后若占地领先，主力不再主动出击，稳住胜局 ----
+        # After turn 700, hold the main stack back if we lead on territory
         late = turn > 700
         ahead_late = late and (my_land > en_land or (my_land == en_land and my_army > en_army))
         others = [m for m in caps if (m[2], m[3]) != (big[1], big[2])]

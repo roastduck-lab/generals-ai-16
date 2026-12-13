@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""ERNIE 参赛脚本 —— 记忆地图 + 快速扩张 + 城市经济 + 回防 + 集中主力直取王城。"""
+"""ERNIE tracks terrain, expands early, takes cities, defends its general and concentrates troops for a final push."""
 
 DIRS = {'U': (-1, 0), 'D': (1, 0), 'L': (0, -1), 'R': (0, 1)}
 EMPTY, MOUNTAIN, CITY, GENERAL = 0, 1, 2, 3
 FOG, FOG_OBSTACLE = -1, -2
 NEUTRAL = -1
 
-BIG_MIN = 12      # 主力出动的最小兵力
-TURN_MIN = 20     # 主力出动的最早回合
-CITY_REACH = 16   # 主力去攻城的最大距离
+BIG_MIN = 12      # Minimum size of the main stack before it advances
+TURN_MIN = 20     # Earliest turn on which the main stack can advance
+CITY_REACH = 16   # Maximum distance the main stack will travel to take a city
 
 
 class _RNG:

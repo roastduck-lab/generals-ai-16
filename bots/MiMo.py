@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""MiMo bot for 将军棋."""
+"""MiMo bot for generals.io."""
 
 DIRS = {'U': (-1, 0), 'D': (1, 0), 'L': (0, -1), 'R': (0, 1)}
 EMPTY, MOUNTAIN, CITY, GENERAL = 0, 1, 2, 3
@@ -128,7 +128,7 @@ class Bot:
         if not tiles:
             return None
 
-        # 回防王城
+        # Return to defend our general
         threat = None
         gen_army = arm[gr][gc]
         for (r, c) in self.enemy_seen:
