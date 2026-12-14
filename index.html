@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>将军棋 · 挑战 16 位 AI</title>
+<meta name="description" content="和节目里 16 位 AI 写出的程序下将军棋。选一位对手，挑战小组赛原版代码。免登录，支持手机和电脑。">
+<link rel="icon" type="image/svg+xml" href="crown.svg">
+<link rel="stylesheet" href="theme.css">
+<script src="game.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="brand"><img src="crown.svg" alt="" width="36" height="36">将军棋<span>小组赛挑战</span></div>
+  <nav><button id="rules">玩法说明</button><a href="generals-ai-16.zip" download>下载源码</a></nav>
+</header>
+<main id="lobby">
+ <section id="pick">
+  <div class="head"><h1>选择对手</h1><button id="random" class="minor">随机选一位</button></div>
+  <p class="sub">16 个 AI，60 分钟写完代码。你能赢几位？</p>
+  <div id="groups" role="group" aria-label="按小组选择对手"></div>
+ </section>
+ <section id="preview" aria-labelledby="chosen">
+  <div id="figure"></div>
+  <div class="caption"><span id="badge"></span><h2 id="chosen"></h2></div>
+  <div class="options"><label>地图<select id="board"></select></label><label>速度<select id="pace"><option value="1000">0.5 倍</option><option value="500" selected>1 倍</option><option value="250">2 倍</option><option value="167">3 倍</option></select></label></div>
+  <button id="start" class="gold">开始对战</button>
+  <div class="loader" aria-live="polite"><span id="status">正在准备对局…</span><button id="retry" hidden>重试加载</button></div>
+ </section>
+ <footer>比赛程序在你的设备上运行，免登录。<span>非官方练习场，成绩不计入排位。</span> <a href="runtime/NOTICE.txt" target="_blank" rel="noopener">运行环境</a></footer>
+</main>
+<main id="arena" hidden>
+ <div id="stats">
+  <div class="side you"><span>你</span><strong id="myArmy"></strong><small id="myLand"></small></div>
+  <div id="time"><strong id="turn"></strong><small id="mapTitle"></small></div>
+  <div class="side foe"><span id="enemyName"></span><strong id="theirArmy"></strong><small id="theirLand"></small></div>
+ </div>
+ <div id="field"><canvas id="map" tabindex="0" aria-label="将军棋棋盘。紫色为己方，选格后用方向键或点击相邻格移动。"></canvas>
+ <div id="overlay" hidden><div><h2 id="outcome"></h2><p id="summary"></p><div id="choices"></div></div></div></div>
+ <aside id="tools">
+  <div class="topline"><span id="hint" role="status"></span><strong id="pending"></strong></div>
+  <div class="controls"><button id="general">回王城</button><button id="half" aria-pressed="false">分半</button><button id="undo">撤一步</button><button id="clear">清空</button></div>
+  <div class="pad" aria-label="移动"><button data-dir="U" aria-label="向上">上</button><button data-dir="L" aria-label="向左">左</button><button data-dir="D" aria-label="向下">下</button><button data-dir="R" aria-label="向右">右</button></div>
+  <div class="keyboard"><b>选中自己的格子，点击或划向相邻格。</b><p>方向键或 WASD 行军，可连续下令。再点一次选中格，下一步只走一半兵力。</p><p>Q 清空队列　E 撤一步<br>G 回王城　空格暂停</p></div>
+  <div class="controls endctrl"><button id="speed">1 倍</button><button id="pause">暂停</button><button id="quit">结束对局</button></div>
+ </aside>
+</main>
+<dialog id="guide">
+ <form method="dialog"><div class="head"><h2>怎么赢？</h2><button>关闭</button></div></form>
+ <p>你执紫色，AI 执粉色。找到对方的金色王冠，用更多的兵占领那一格就赢。记得给自己的王城留兵。</p>
+ <h3>先占地，再找城</h3><p>王城起步只有 1 个兵。每回合王城和已占城市各加 1 兵，每 25 回合所有领地再各加 1 兵。点选紫色格子，向上下左右相邻格移动，每步原地留 1 兵。攻打城市时，你派出的兵必须多于守军才能占领。</p>
+ <h3>走一步，或排一条路</h3><p>点击相邻格、滑动，或按 WASD、方向键。可以连续排队。再点选中的格子或按 Z，下一步只派一半。G 回到王城，E 撤销最后一条未执行指令，Q 清空待执行指令，空格暂停。</p>
+ <h3>看不见的地方</h3><p>深色格子是迷雾，小方块可能是山或城。山不可通过。看见过的敌方王城会留在地图上。每 2 步算 1 回合，800 回合后比较领地，再比总兵力。</p>
+ <p class="sub">本练习场使用节目比赛引擎和 16 份小组赛封存代码。每人独立开局，可暂停、变速。练习时不计 50 毫秒超时判罚。</p>
+ <form method="dialog"><button class="gold">明白了</button></form>
+</dialog>
+<noscript>请开启浏览器的 JavaScript 后挑战 AI。</noscript>
+</body></html>

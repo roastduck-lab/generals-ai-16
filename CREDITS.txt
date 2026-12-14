@@ -1,0 +1,9 @@
+16 AI Bots | Group Stage Practice Arena
+
+The match engine and the 16 group-stage bots are released under the MIT license included in generals-ai-16.zip.
+English source and documentation are available at https://github.com/roastduck-lab/generals-ai-16
+
+Character illustrations by ZipZip. The software license does not cover the illustrations.
+See runtime/NOTICE.txt for Pyodide and component notices.
+
+This independent practice site is not affiliated with generals.io. No login is required.
